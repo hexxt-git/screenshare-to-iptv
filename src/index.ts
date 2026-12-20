@@ -64,23 +64,23 @@ try {
   const helper = values.test ? undefined : buildCapture();
   const settings = settingsFor(mbps, helper ? displaySize(helper) : { width: 3840, height: 2160 });
   const broadcaster = new Broadcaster();
-  const server = startServer({ port, hlsDir: workDir, broadcaster });
+  const server = await startServer({ port, hlsDir: workDir, broadcaster });
   const pipeline = new Pipeline({ settings, broadcaster, workDir, helper });
   const funnel = values.local ? undefined : openFunnel(port);
 
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => pipeline.stop());
-  funnel?.process.exited.then(() => console.error("Tailscale Funnel closed."));
+  process.on("exit", () => funnel?.close());
 
-  const origins = [funnel?.url, lanAddress && `http://${lanAddress}:${port}`, `http://localhost:${port}`];
   console.log(`\n${mbps} Mbps: ${settings.width}x${settings.height}, ${settings.fps} fps\n`);
-  console.log("IPTV playlist:");
-  for (const origin of origins) if (origin) console.log(`  ${origin}/playlist.m3u`);
-  console.log("\nOpen the same address without /playlist.m3u to watch in a browser. Ctrl+C stops.\n");
+  console.log(`Local     http://localhost:${port}/playlist.m3u`);
+  if (lanAddress) console.log(`Network   http://${lanAddress}:${port}/playlist.m3u`);
+  funnel?.url.then((url) => console.log(`Internet  ${url}/playlist.m3u`));
+  funnel?.exited.then(() => console.error("Tailscale Funnel closed."));
+  console.log("\nOpen an address without /playlist.m3u to watch in a browser. Ctrl+C stops.\n");
 
   await pipeline.run();
-  funnel?.process.kill();
-  await funnel?.process.exited;
-  server.stop(true);
+  server.closeAllConnections();
+  server.close();
   process.exit(0);
 } catch (error) {
   fail((error as Error).message);

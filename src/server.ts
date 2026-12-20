@@ -1,3 +1,6 @@
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Broadcaster } from "./broadcaster.ts";
 
@@ -17,10 +20,10 @@ const PAGE = `<!doctype html>
 `;
 
 /** Public origin of a request, taking the Tailscale proxy into account. */
-function originOf(request: Request): string {
-  const url = new URL(request.url);
-  const protocol = request.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? url.host;
+function originOf(request: IncomingMessage): string {
+  const header = (name: string) => request.headers[name]?.toString().split(",")[0]?.trim();
+  const protocol = header("x-forwarded-proto") ?? "http";
+  const host = header("x-forwarded-host") ?? header("host") ?? "localhost";
   return `${protocol}://${host}`;
 }
 
@@ -35,35 +38,54 @@ function playlist(origin: string): string {
   ].join("\n");
 }
 
+function reply(response: ServerResponse, status: number, type: string, body?: string) {
+  response.writeHead(status, { ...HEADERS, "Content-Type": type });
+  response.end(body);
+}
+
+async function sendHlsFile(hlsDir: string, name: string, response: ServerResponse) {
+  if (!/^(live\.m3u8|\d+\.ts)$/.test(name)) return reply(response, 404, "text/plain", "Not found");
+  const path = join(hlsDir, name);
+  const info = await stat(path).catch(() => undefined);
+  if (!info) return reply(response, 404, "text/plain", "Not ready");
+  const type = name.endsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl";
+  response.writeHead(200, { ...HEADERS, "Content-Type": type, "Content-Length": info.size });
+  if (response.req.method === "HEAD") return response.end();
+  createReadStream(path)
+    .on("error", () => response.destroy())
+    .pipe(response);
+}
+
+function sendLiveStream(broadcaster: Broadcaster, request: IncomingMessage, response: ServerResponse) {
+  response.writeHead(200, { ...HEADERS, "Content-Type": "video/mp2t" });
+  if (request.method === "HEAD") return response.end();
+  request.socket.setNoDelay(true);
+  const unsubscribe = broadcaster.subscribe(response);
+  request.on("close", unsubscribe);
+}
+
 export function startServer(options: { port: number; hlsDir: string; broadcaster: Broadcaster }) {
   const { port, hlsDir, broadcaster } = options;
 
-  const sendPlaylist = (request: Request) =>
-    new Response(playlist(originOf(request)), { headers: { ...HEADERS, "Content-Type": "audio/x-mpegurl" } });
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (request.method !== "GET" && request.method !== "HEAD") return reply(response, 405, "text/plain");
 
-  return Bun.serve({
-    port,
-    hostname: "0.0.0.0",
-    idleTimeout: 0,
-    routes: {
-      "/": () => new Response(PAGE, { headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } }),
-      "/playlist.m3u": sendPlaylist,
-      "/playlist.m3u8": sendPlaylist,
+    if (path === "/") return reply(response, 200, "text/html; charset=utf-8", PAGE);
+    if (path === "/playlist.m3u" || path === "/playlist.m3u8")
+      return reply(response, 200, "audio/x-mpegurl", playlist(originOf(request)));
+    if (path === "/live.ts") return sendLiveStream(broadcaster, request, response);
+    if (path.startsWith("/hls/")) return void sendHlsFile(hlsDir, path.slice(5), response);
+    reply(response, 404, "text/plain", "Not found");
+  });
 
-      "/live.ts": (request) =>
-        new Response(request.method === "HEAD" ? null : broadcaster.subscribe(), {
-          headers: { ...HEADERS, "Content-Type": "video/mp2t" },
-        }),
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 30_000;
 
-      "/hls/:file": async (request) => {
-        const name = request.params.file;
-        if (!/^(live\.m3u8|\d+\.ts)$/.test(name)) return new Response("Not found", { status: 404 });
-        const file = Bun.file(join(hlsDir, name));
-        if (!(await file.exists())) return new Response("Not ready", { status: 404, headers: HEADERS });
-        const type = name.endsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl";
-        return new Response(file, { headers: { ...HEADERS, "Content-Type": type } });
-      },
-    },
-    fetch: () => new Response("Not found", { status: 404 }),
+  return new Promise<typeof server>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      reject(error.code === "EADDRINUSE" ? new Error(`Port ${port} is already in use. Pick another with --port.`) : error),
+    );
+    server.listen(port, "0.0.0.0", () => resolve(server));
   });
 }

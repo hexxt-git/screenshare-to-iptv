@@ -4,8 +4,14 @@ const PMT_PID = 0x1000;
 const VIDEO_PID = 0x100;
 const MAX_CLIENT_BUFFER = 8 * 1024 * 1024;
 
+/** Where a client's bytes go, and how many of them are still waiting to be sent. */
+export interface Sink {
+  write(bytes: Uint8Array): void;
+  readonly writableLength: number;
+}
+
 interface Client {
-  controller: ReadableStreamDefaultController<Uint8Array>;
+  sink: Sink;
   waitingForKeyframe: boolean;
 }
 
@@ -17,8 +23,9 @@ function isKeyframeStart(packet: Uint8Array): boolean {
 }
 
 /**
- * Fans one live MPEG-TS stream out to many HTTP clients. Everything since the last
- * keyframe is kept, so a new client gets a decodable picture immediately.
+ * Fans one live MPEG-TS stream out to many clients. Everything since the last keyframe
+ * is kept, so a new client gets a decodable picture immediately. A client that falls
+ * too far behind skips ahead to the next keyframe.
  */
 export class Broadcaster {
   private clients = new Set<Client>();
@@ -31,21 +38,12 @@ export class Broadcaster {
     return this.clients.size;
   }
 
-  subscribe(): ReadableStream<Uint8Array> {
-    let client: Client;
-    return new ReadableStream<Uint8Array>(
-      {
-        start: (controller) => {
-          client = { controller, waitingForKeyframe: this.sinceKeyframe.length === 0 };
-          for (const chunk of this.sinceKeyframe) controller.enqueue(chunk);
-          this.clients.add(client);
-        },
-        cancel: () => {
-          this.clients.delete(client);
-        },
-      },
-      new ByteLengthQueuingStrategy({ highWaterMark: MAX_CLIENT_BUFFER }),
-    );
+  /** Starts sending to `sink`. Call the returned function when the client goes away. */
+  subscribe(sink: Sink): () => void {
+    const client = { sink, waitingForKeyframe: this.sinceKeyframe.length === 0 };
+    for (const chunk of this.sinceKeyframe) sink.write(chunk);
+    this.clients.add(client);
+    return () => this.clients.delete(client);
   }
 
   push(chunk: Uint8Array) {
@@ -83,7 +81,7 @@ export class Broadcaster {
     const header = Buffer.concat([this.pat!, this.pmt!]);
     this.sinceKeyframe = [header];
     for (const client of this.clients) {
-      if ((client.controller.desiredSize ?? 0) > 0) client.waitingForKeyframe = false;
+      if (client.sink.writableLength < MAX_CLIENT_BUFFER) client.waitingForKeyframe = false;
     }
     this.deliver(header);
   }
@@ -97,11 +95,11 @@ export class Broadcaster {
   private deliver(bytes: Uint8Array) {
     for (const client of this.clients) {
       if (client.waitingForKeyframe) continue;
-      if ((client.controller.desiredSize ?? 0) <= 0) {
+      if (client.sink.writableLength >= MAX_CLIENT_BUFFER) {
         client.waitingForKeyframe = true;
         continue;
       }
-      client.controller.enqueue(bytes);
+      client.sink.write(bytes);
     }
   }
 }
