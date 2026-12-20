@@ -2,7 +2,6 @@ const PACKET = 188;
 const PAT_PID = 0;
 const PMT_PID = 0x1000;
 const VIDEO_PID = 0x100;
-const MAX_CLIENT_BUFFER = 8 * 1024 * 1024;
 
 /** Where a client's bytes go, and how many of them are still waiting to be sent. */
 export interface Sink {
@@ -13,6 +12,7 @@ export interface Sink {
 interface Client {
   sink: Sink;
   waitingForKeyframe: boolean;
+  onEvent?: (event: string) => void;
 }
 
 const pidOf = (packet: Uint8Array) => ((packet[1]! & 0x1f) << 8) | packet[2]!;
@@ -34,13 +34,17 @@ export class Broadcaster {
   private pmt?: Uint8Array;
   private sinceKeyframe: Uint8Array[] = [];
 
+  /** @param maxBacklog bytes a client may have unsent before it skips to the next keyframe */
+  constructor(private maxBacklog: number) {}
+
   get clientCount() {
     return this.clients.size;
   }
 
   /** Starts sending to `sink`. Call the returned function when the client goes away. */
-  subscribe(sink: Sink): () => void {
-    const client = { sink, waitingForKeyframe: this.sinceKeyframe.length === 0 };
+  subscribe(sink: Sink, onEvent?: (event: string) => void): () => void {
+    const client = { sink, waitingForKeyframe: this.sinceKeyframe.length === 0, onEvent };
+    if (client.waitingForKeyframe) onEvent?.("waiting for the first keyframe");
     for (const chunk of this.sinceKeyframe) sink.write(chunk);
     this.clients.add(client);
     return () => this.clients.delete(client);
@@ -74,14 +78,20 @@ export class Broadcaster {
     this.partial = new Uint8Array(0);
     this.pat = this.pmt = undefined;
     this.sinceKeyframe = [];
-    for (const client of this.clients) client.waitingForKeyframe = true;
+    for (const client of this.clients) {
+      client.waitingForKeyframe = true;
+      client.onEvent?.("encoder restarted, waiting for a keyframe");
+    }
   }
 
   private startGroup() {
     const header = Buffer.concat([this.pat!, this.pmt!]);
     this.sinceKeyframe = [header];
     for (const client of this.clients) {
-      if (client.sink.writableLength < MAX_CLIENT_BUFFER) client.waitingForKeyframe = false;
+      if (client.waitingForKeyframe && client.sink.writableLength < this.maxBacklog) {
+        client.waitingForKeyframe = false;
+        client.onEvent?.("resumed at a keyframe");
+      }
     }
     this.deliver(header);
   }
@@ -95,8 +105,9 @@ export class Broadcaster {
   private deliver(bytes: Uint8Array) {
     for (const client of this.clients) {
       if (client.waitingForKeyframe) continue;
-      if (client.sink.writableLength >= MAX_CLIENT_BUFFER) {
+      if (client.sink.writableLength >= this.maxBacklog) {
         client.waitingForKeyframe = true;
+        client.onEvent?.(`fell behind (${(client.sink.writableLength / 1e6).toFixed(1)} MB unsent), skipping ahead`);
         continue;
       }
       client.sink.write(bytes);

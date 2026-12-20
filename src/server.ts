@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Broadcaster } from "./broadcaster.ts";
+import { log, logQuiet } from "./log.ts";
 import { type Credentials, xtream } from "./xtream.ts";
 
 const HLS_JS = Bun.resolveSync("hls.js/dist/hls.min.js", import.meta.dir);
@@ -82,8 +83,37 @@ function sendLiveStream(broadcaster: Broadcaster, request: IncomingMessage, resp
   response.writeHead(200, { ...HEADERS, "Content-Type": "video/mp2t" });
   if (request.method === "HEAD") return response.end();
   request.socket.setNoDelay(true);
-  const unsubscribe = broadcaster.subscribe(response);
-  request.on("close", unsubscribe);
+  const client = clientOf(request);
+  const unsubscribe = broadcaster.subscribe(response, (event) => log(`viewer ${client} ${event}`));
+  log(`viewer ${client} joined the live stream (${broadcaster.clientCount} watching)`);
+  request.on("close", () => {
+    unsubscribe();
+    log(`viewer ${client} left the live stream (${broadcaster.clientCount} watching)`);
+  });
+}
+
+const clientOf = (request: IncomingMessage) =>
+  request.headers["x-forwarded-for"]?.toString() ?? request.socket.remoteAddress ?? "?";
+
+const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
+
+/** Logs every request when it ends: who, what, result, size, time and the headers players vary on. */
+function logRequest(request: IncomingMessage, response: ServerResponse, path: string) {
+  const started = Date.now();
+  const sentBefore = request.socket.bytesWritten;
+  const headers = ["user-agent", "range", "referer", "x-forwarded-proto", "host"]
+    .map((name) => request.headers[name] && `${name}="${request.headers[name]}"`)
+    .filter(Boolean)
+    .join(" ");
+  const quiet = /^\/hls\/\d+\.ts$/.test(path) || path === "/hls.min.js";
+  (quiet ? logQuiet : log)(`http ${clientOf(request)} ${request.method} ${request.url} started ${headers}`);
+  response.on("close", () => {
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    const sent = megabytes(request.socket.bytesWritten - sentBefore);
+    const ended = response.writableFinished ? "" : " (closed early)";
+    const line = `http ${clientOf(request)} ${request.method} ${request.url} ${response.statusCode} ${sent} ${seconds}s${ended} ${headers}`;
+    (quiet ? logQuiet : log)(line);
+  });
 }
 
 /** True if something already accepts connections on the loopback port. */
@@ -108,10 +138,18 @@ export async function startServer(options: {
   // and Funnel would then forward to the other program.
   if (await portTaken(port)) throw new Error(`Port ${port} is already in use. Pick another with --port.`);
 
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const path = url.pathname;
-    if (request.method !== "GET" && request.method !== "HEAD") return reply(response, 405, "text/plain");
+    logRequest(request, response, path);
+    if (request.method === "POST") {
+      // Some Xtream apps post their login as a form.
+      let body = "";
+      for await (const chunk of request) if ((body += chunk).length > 4096) break;
+      for (const [key, value] of new URLSearchParams(body)) url.searchParams.set(key, value);
+    } else if (request.method !== "GET" && request.method !== "HEAD") {
+      return reply(response, 405, "text/plain");
+    }
 
     const api = xtream(request, url, credentials);
     if (api) {

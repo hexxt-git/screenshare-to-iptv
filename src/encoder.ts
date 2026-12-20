@@ -1,6 +1,6 @@
 import type { Settings } from "./settings.ts";
 
-const SEGMENT_SECONDS = 2;
+const SEGMENT_SECONDS = 1;
 
 /** What the channel shows. */
 export type Source =
@@ -15,8 +15,10 @@ export function videoArgs({ fps, videoKbps }: Settings): string[] {
     "-profile:v", "high",
     "-b:v", `${videoKbps}k`,
     "-maxrate", `${videoKbps}k`,
-    "-bufsize", `${videoKbps * 2}k`,
+    "-bufsize", `${videoKbps}k`,
     "-g", String(fps * SEGMENT_SECONDS),
+    // No lookahead or B-frames, so frames leave the encoder as soon as they arrive.
+    "-x264-params", "rc-lookahead=0:sync-lookahead=0:bframes=0:mbtree=0",
   ];
 }
 
@@ -75,7 +77,7 @@ export function encoderArgs(options: EncoderInput): string[] {
   const hls = [
     "f=hls",
     `hls_time=${SEGMENT_SECONDS}`,
-    "hls_list_size=8",
+    "hls_list_size=10",
     "hls_flags=delete_segments+independent_segments+append_list+omit_endlist+temp_file",
     `hls_segment_filename=${hlsDir}/%d.ts`,
   ].join(":");
@@ -87,6 +89,7 @@ export function encoderArgs(options: EncoderInput): string[] {
     "-vf", filters.join(","),
     ...videoArgs(settings),
     "-c:a", "aac_at", "-b:a", `${audioKbps}k`, "-ac", "2", "-ar", "48000",
+    "-muxdelay", "0", "-muxpreload", "0",
     "-f", "tee", `[${hls}]${hlsDir}/live.m3u8|[f=mpegts:flush_packets=1]pipe:1`,
   ];
 }

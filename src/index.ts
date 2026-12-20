@@ -5,9 +5,10 @@ import { parseArgs } from "node:util";
 import { Broadcaster } from "./broadcaster.ts";
 import { buildCapture, displaySize } from "./capture.ts";
 import { probeVideo, type Source } from "./encoder.ts";
+import { logFile } from "./log.ts";
 import { Pipeline } from "./pipeline.ts";
 import { startServer } from "./server.ts";
-import { MAX_MBPS, MIN_MBPS, settingsFor } from "./settings.ts";
+import { backlogBytes, MAX_MBPS, MIN_MBPS, settingsFor } from "./settings.ts";
 import { openFunnel } from "./tailscale.ts";
 
 const USAGE = `Stream this computer's screen and sound as an IPTV channel.
@@ -17,8 +18,8 @@ Usage: bun start [Mbps] [options]
   Mbps            Total bitrate, ${MIN_MBPS} to ${MAX_MBPS} (default 3). Resolution and
                   frame rate are picked to give the best picture for it.
   --video <file>  Loop a video file instead of the screen
-  --username <u>  Xtream Codes login (default "username")
-  --password <p>  Xtream Codes password (default "password")
+  --username <u>  Xtream Codes login (default "u")
+  --password <p>  Xtream Codes password (default "p")
   --port <n>      Local port (default 9137)
   --local         Do not open the Tailscale Funnel
   --test          Stream a test pattern instead of the screen
@@ -36,8 +37,8 @@ function readArgs() {
       allowPositionals: true,
       options: {
         video: { type: "string" },
-        username: { type: "string", default: "username" },
-        password: { type: "string", default: "password" },
+        username: { type: "string", default: "u" },
+        password: { type: "string", default: "p" },
         port: { type: "string", default: "9137" },
         local: { type: "boolean", default: false },
         test: { type: "boolean", default: false },
@@ -84,7 +85,7 @@ try {
   }
   const settings = settingsFor(mbps, size);
   const credentials = { username: values.username, password: values.password };
-  const broadcaster = new Broadcaster();
+  const broadcaster = new Broadcaster(backlogBytes(mbps));
   const server = await startServer({ port, hlsDir: workDir, broadcaster, credentials });
   const pipeline = new Pipeline({ settings, broadcaster, workDir, source });
   const funnel = values.local ? undefined : openFunnel(port);
@@ -100,7 +101,8 @@ try {
   funnel?.exited.then(() => console.error("Tailscale Funnel closed."));
   console.log("\nXtream Codes apps: use an address above without /playlist.m3u as the server,");
   console.log(`username "${credentials.username}", password "${credentials.password}".`);
-  console.log("\nOpen an address without /playlist.m3u to watch in a browser. Ctrl+C stops.\n");
+  console.log("\nOpen an address without /playlist.m3u to watch in a browser. Ctrl+C stops.");
+  console.log(`Full log: ${logFile()}\n`);
 
   await pipeline.run();
   server.closeAllConnections();

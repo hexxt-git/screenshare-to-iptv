@@ -24,7 +24,7 @@ function recorder(writableLength = 0) {
 }
 
 test("a client that joins late starts at the last keyframe with tables first", () => {
-  const broadcaster = new Broadcaster();
+  const broadcaster = new Broadcaster(1024 * 1024);
   broadcaster.push(Buffer.concat([PAT, PMT, packet(0x100, true, 10), packet(0x100, false, 11)]));
   broadcaster.push(Buffer.concat([packet(0x100, true, 20), packet(0x101, true, 21)]));
 
@@ -35,7 +35,7 @@ test("a client that joins late starts at the last keyframe with tables first", (
 });
 
 test("packets split across chunks are reassembled", () => {
-  const broadcaster = new Broadcaster();
+  const broadcaster = new Broadcaster(1024 * 1024);
   const sink = recorder();
   broadcaster.subscribe(sink);
   const data = Buffer.concat([PAT, PMT, packet(0x100, true, 10), packet(0x100, false, 11)]);
@@ -44,7 +44,7 @@ test("packets split across chunks are reassembled", () => {
 });
 
 test("a client waits for a keyframe when none has been seen", () => {
-  const broadcaster = new Broadcaster();
+  const broadcaster = new Broadcaster(1024 * 1024);
   broadcaster.push(Buffer.concat([PAT, PMT, packet(0x100, false, 5)]));
   const sink = recorder();
   broadcaster.subscribe(sink);
@@ -53,7 +53,7 @@ test("a client waits for a keyframe when none has been seen", () => {
 });
 
 test("a slow client skips to the next keyframe once it catches up", () => {
-  const broadcaster = new Broadcaster();
+  const broadcaster = new Broadcaster(1024 * 1024);
   const sink = recorder();
   broadcaster.subscribe(sink);
   broadcaster.push(Buffer.concat([PAT, PMT, packet(0x100, true, 10)]));
@@ -67,7 +67,7 @@ test("a slow client skips to the next keyframe once it catches up", () => {
 });
 
 test("an unsubscribed client receives nothing more", () => {
-  const broadcaster = new Broadcaster();
+  const broadcaster = new Broadcaster(1024 * 1024);
   const sink = recorder();
   const unsubscribe = broadcaster.subscribe(sink);
   unsubscribe();

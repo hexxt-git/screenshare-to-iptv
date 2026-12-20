@@ -1,3 +1,5 @@
+import { logQuiet, logStream } from "./log.ts";
+
 interface Status {
   BackendState: string;
   Self?: { DNSName?: string };
@@ -31,9 +33,10 @@ export function openFunnel(port: number): Funnel {
   const process = Bun.spawn(["tailscale", "funnel", "--yes", String(port)], {
     stdin: "ignore",
     stdout: "pipe",
-    stderr: "inherit",
+    stderr: "pipe",
     detached: true,
   });
+  logStream("funnel:", process.stderr);
 
   const { promise, resolve } = Promise.withResolvers<string>();
   (async () => {
@@ -42,8 +45,10 @@ export function openFunnel(port: number): Funnel {
     let shown = 0;
     let live = false;
     for await (const chunk of process.stdout) {
+      const text = decoder.decode(chunk, { stream: true });
+      for (const line of text.split("\n")) if (line.trim()) logQuiet(`funnel: ${line.trim()}`);
       if (live) continue;
-      output += decoder.decode(chunk, { stream: true });
+      output += text;
       if (output.includes("Available on the internet")) {
         live = true;
         resolve(`https://${host}`);

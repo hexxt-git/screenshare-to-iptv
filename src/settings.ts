@@ -1,4 +1,4 @@
-export const MIN_MBPS = 0.5;
+export const MIN_MBPS = 0.2;
 export const MAX_MBPS = 50;
 
 export interface Settings {
@@ -28,6 +28,11 @@ const LADDER: Rung[] = [
 const CONTAINER_OVERHEAD = 0.04;
 
 const even = (n: number) => 2 * Math.round(n / 2);
+
+const MAX_BACKLOG_SECONDS = 2;
+
+/** How much unsent stream a live viewer may build up before skipping ahead, in bytes. */
+export const backlogBytes = (mbps: number) => Math.max(128 * 1024, (mbps * 1e6 * MAX_BACKLOG_SECONDS) / 8);
 
 /** Splits a total bitrate budget into picture size, frame rate, video and audio. */
 export function settingsFor(mbps: number, display: { width: number; height: number }): Settings {
