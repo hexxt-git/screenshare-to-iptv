@@ -38,7 +38,9 @@ It then prints the playlist addresses:
 | `http://<local-ip>:9137/playlist.m3u` | your home network, with less delay |
 
 Add one to an IPTV app (TiviMate, IPTV Smarters, VLC and so on), or open the address without
-`/playlist.m3u` in a browser. Press Ctrl+C to stop streaming.
+`/playlist.m3u` in a browser. Apps that ask for an **Xtream Codes** login take the address without
+`/playlist.m3u` as the server, with username `username` and password `password` (change them with
+`--username` and `--password`). Press Ctrl+C to stop streaming.
 
 The stream has no password, so anyone with the address can watch.
 
@@ -47,6 +49,8 @@ The stream has no password, so anyone with the address can watch.
 | Option | Does |
 | --- | --- |
 | `[Mbps]` | Total bitrate. Resolution and frame rate are picked for the best picture. Stay below your upload speed. |
+| `--video <file>` | Loop a video file instead of the screen |
+| `--username <u>`, `--password <p>` | Xtream Codes login, default `username` / `password` |
 | `--port <n>` | Local port, default 9137 |
 | `--local` | Skip Tailscale Funnel |
 | `--test` | Stream a test pattern instead of the screen |

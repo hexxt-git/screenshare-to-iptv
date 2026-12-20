@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Broadcaster } from "./broadcaster.ts";
 import { buildCapture, displaySize } from "./capture.ts";
+import { probeVideo, type Source } from "./encoder.ts";
 import { Pipeline } from "./pipeline.ts";
 import { startServer } from "./server.ts";
 import { MAX_MBPS, MIN_MBPS, settingsFor } from "./settings.ts";
@@ -15,6 +16,9 @@ Usage: bun start [Mbps] [options]
 
   Mbps            Total bitrate, ${MIN_MBPS} to ${MAX_MBPS} (default 3). Resolution and
                   frame rate are picked to give the best picture for it.
+  --video <file>  Loop a video file instead of the screen
+  --username <u>  Xtream Codes login (default "username")
+  --password <p>  Xtream Codes password (default "password")
   --port <n>      Local port (default 9137)
   --local         Do not open the Tailscale Funnel
   --test          Stream a test pattern instead of the screen
@@ -31,6 +35,9 @@ function readArgs() {
     return parseArgs({
       allowPositionals: true,
       options: {
+        video: { type: "string" },
+        username: { type: "string", default: "username" },
+        password: { type: "string", default: "password" },
         port: { type: "string", default: "9137" },
         local: { type: "boolean", default: false },
         test: { type: "boolean", default: false },
@@ -61,21 +68,38 @@ const workDir = mkdtempSync(join(tmpdir(), "screenshare-"));
 process.on("exit", () => rmSync(workDir, { recursive: true, force: true }));
 
 try {
-  const helper = values.test ? undefined : buildCapture();
-  const settings = settingsFor(mbps, helper ? displaySize(helper) : { width: 3840, height: 2160 });
+  let source: Source;
+  let size: { width: number; height: number };
+  if (values.video) {
+    const video = probeVideo(values.video);
+    source = { kind: "file", path: values.video, hasAudio: video.hasAudio };
+    size = video;
+  } else if (values.test) {
+    source = { kind: "test" };
+    size = { width: 3840, height: 2160 };
+  } else {
+    const helper = buildCapture();
+    source = { kind: "screen", helper };
+    size = displaySize(helper);
+  }
+  const settings = settingsFor(mbps, size);
+  const credentials = { username: values.username, password: values.password };
   const broadcaster = new Broadcaster();
-  const server = await startServer({ port, hlsDir: workDir, broadcaster });
-  const pipeline = new Pipeline({ settings, broadcaster, workDir, helper });
+  const server = await startServer({ port, hlsDir: workDir, broadcaster, credentials });
+  const pipeline = new Pipeline({ settings, broadcaster, workDir, source });
   const funnel = values.local ? undefined : openFunnel(port);
 
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => pipeline.stop());
   process.on("exit", () => funnel?.close());
 
-  console.log(`\n${mbps} Mbps: ${settings.width}x${settings.height}, ${settings.fps} fps\n`);
+  const showing = values.video ? `looping ${values.video}` : values.test ? "test pattern" : "screen";
+  console.log(`\n${showing}, ${mbps} Mbps: ${settings.width}x${settings.height}, ${settings.fps} fps\n`);
   console.log(`Local     http://localhost:${port}/playlist.m3u`);
   if (lanAddress) console.log(`Network   http://${lanAddress}:${port}/playlist.m3u`);
   funnel?.url.then((url) => console.log(`Internet  ${url}/playlist.m3u`));
   funnel?.exited.then(() => console.error("Tailscale Funnel closed."));
+  console.log("\nXtream Codes apps: use an address above without /playlist.m3u as the server,");
+  console.log(`username "${credentials.username}", password "${credentials.password}".`);
   console.log("\nOpen an address without /playlist.m3u to watch in a browser. Ctrl+C stops.\n");
 
   await pipeline.run();

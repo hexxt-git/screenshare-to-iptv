@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
 import type { Broadcaster } from "./broadcaster.ts";
-import { encoderArgs } from "./encoder.ts";
+import { encoderArgs, type Source } from "./encoder.ts";
 import type { Settings } from "./settings.ts";
 
 const RESTART_DELAY_MS = 2000;
@@ -13,8 +13,7 @@ interface Options {
   settings: Settings;
   broadcaster: Broadcaster;
   workDir: string;
-  /** Path to the capture helper, or undefined for a test pattern. */
-  helper?: string;
+  source: Source;
 }
 
 /** Runs capture and encoding until `stop` is called, restarting them if they die. */
@@ -47,10 +46,11 @@ export class Pipeline {
   }
 
   private async runOnce(): Promise<boolean> {
-    const { settings, broadcaster, workDir, helper } = this.options;
+    const { settings, broadcaster, workDir, source } = this.options;
+    const helper = source.kind === "screen" ? source.helper : undefined;
     const fifos = helper ? this.makeFifos() : undefined;
 
-    const encoder = Bun.spawn(encoderArgs({ fifos, settings, hlsDir: workDir }), {
+    const encoder = Bun.spawn(encoderArgs({ source, fifos, settings, hlsDir: workDir }), {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "inherit",

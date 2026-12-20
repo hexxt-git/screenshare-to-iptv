@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Broadcaster } from "./broadcaster.ts";
+import { type Credentials, xtream } from "./xtream.ts";
 
 const HLS_JS = Bun.resolveSync("hls.js/dist/hls.min.js", import.meta.dir);
 const HEADERS ={ "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
@@ -56,8 +57,16 @@ function reply(response: ServerResponse, status: number, type: string, body?: st
   response.end(body);
 }
 
+/** The HLS playlist with absolute segment paths, so it works from any URL. */
+async function sendHlsPlaylist(hlsDir: string, response: ServerResponse) {
+  const text = await Bun.file(join(hlsDir, "live.m3u8")).text().catch(() => undefined);
+  if (!text) return reply(response, 404, "text/plain", "Not ready");
+  reply(response, 200, "application/vnd.apple.mpegurl", text.replace(/^(\d+\.ts)$/gm, "/hls/$1"));
+}
+
 async function sendHlsFile(hlsDir: string, name: string, response: ServerResponse) {
-  if (!/^(live\.m3u8|\d+\.ts)$/.test(name)) return reply(response, 404, "text/plain", "Not found");
+  if (name === "live.m3u8") return sendHlsPlaylist(hlsDir, response);
+  if (!/^\d+\.ts$/.test(name)) return reply(response, 404, "text/plain", "Not found");
   const path = join(hlsDir, name);
   const info = await stat(path).catch(() => undefined);
   if (!info) return reply(response, 404, "text/plain", "Not ready");
@@ -88,15 +97,30 @@ async function portTaken(port: number): Promise<boolean> {
   }
 }
 
-export async function startServer(options: { port: number; hlsDir: string; broadcaster: Broadcaster }) {
-  const { port, hlsDir, broadcaster } = options;
+export async function startServer(options: {
+  port: number;
+  hlsDir: string;
+  broadcaster: Broadcaster;
+  credentials: Credentials;
+}) {
+  const { port, hlsDir, broadcaster, credentials } = options;
   // macOS lets another program hold 127.0.0.1 while this one holds 0.0.0.0,
   // and Funnel would then forward to the other program.
   if (await portTaken(port)) throw new Error(`Port ${port} is already in use. Pick another with --port.`);
 
   const server = createServer((request, response) => {
-    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const path = url.pathname;
     if (request.method !== "GET" && request.method !== "HEAD") return reply(response, 405, "text/plain");
+
+    const api = xtream(request, url, credentials);
+    if (api) {
+      if ("denied" in api) return reply(response, 401, "text/plain", "Wrong username or password");
+      if ("json" in api) return reply(response, 200, "application/json", JSON.stringify(api.json));
+      if ("text" in api) return reply(response, 200, api.type, api.text);
+      if (api.stream === "hls") return void sendHlsPlaylist(hlsDir, response);
+      return sendLiveStream(broadcaster, request, response);
+    }
 
     if (path === "/") return reply(response, 200, "text/html; charset=utf-8", PAGE);
     if (path === "/hls.min.js") {
