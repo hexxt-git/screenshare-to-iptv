@@ -1,0 +1,43 @@
+export const MIN_MBPS = 0.5;
+export const MAX_MBPS = 50;
+
+export interface Settings {
+  width: number;
+  height: number;
+  fps: number;
+  videoKbps: number;
+  audioKbps: number;
+}
+
+interface Rung {
+  minMbps: number;
+  height: number;
+  fps: number;
+}
+
+const LADDER: Rung[] = [
+  { minMbps: 16, height: 1440, fps: 60 },
+  { minMbps: 8, height: 1080, fps: 60 },
+  { minMbps: 3, height: 1080, fps: 30 },
+  { minMbps: 1.5, height: 720, fps: 30 },
+  { minMbps: 0, height: 540, fps: 30 },
+];
+
+// MPEG-TS packet headers, PES headers and tables.
+const CONTAINER_OVERHEAD = 0.04;
+
+const even = (n: number) => 2 * Math.round(n / 2);
+
+/** Splits a total bitrate budget into picture size, frame rate, video and audio. */
+export function settingsFor(mbps: number, display: { width: number; height: number }): Settings {
+  const rung = LADDER.find((r) => mbps >= r.minMbps)!;
+  const height = Math.min(rung.height, display.height);
+  const audioKbps = mbps >= 4 ? 192 : mbps >= 1.5 ? 128 : 64;
+  return {
+    width: even((height * display.width) / display.height),
+    height: even(height),
+    fps: rung.fps,
+    audioKbps,
+    videoKbps: Math.floor(mbps * 1000 * (1 - CONTAINER_OVERHEAD) - audioKbps),
+  };
+}
