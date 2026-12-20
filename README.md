@@ -1,52 +1,66 @@
 # screenshare-to-iptv
 
-Streams this Mac's screen and system sound as an IPTV channel, served straight from this
-computer and published on the internet with Tailscale Funnel. No other server is involved.
+Turn your computer's screen and sound into an IPTV channel you can watch on a TV, phone or
+browser, from anywhere. It runs entirely on your computer and is published with Tailscale
+Funnel, so you need no extra server or account beyond Tailscale.
 
-- **Capture**: a small ScreenCaptureKit helper (`native/capture.swift`) grabs the main display
-  and system audio, with no virtual audio driver needed.
-- **Encoding**: ffmpeg encodes once to H.264 and AAC and writes both formats from that one encode.
-- **Serving**: a Bun server offers an M3U playlist with two channels:
-  - **Screen**: HLS, which smart TVs, IPTV apps and browsers play.
-  - **Screen (low delay)**: continuous MPEG-TS with less delay. New viewers start at the latest
-    keyframe, and a viewer whose connection falls behind skips ahead.
+## Setup
 
-## Requirements
-
-- macOS 13 or later, with the Xcode command line tools (`xcode-select --install`)
-- [Bun](https://bun.sh) and ffmpeg (`brew install ffmpeg`)
-- Tailscale, with Funnel allowed for this machine. On first run the tool prints the link that enables it.
-
-The first run asks for screen recording permission for your terminal: allow it under
-System Settings > Privacy & Security > Screen & System Audio Recording, then restart the terminal.
-
-## Use
+You need [Bun](https://bun.sh), ffmpeg and [Tailscale](https://tailscale.com/download).
+It currently runs on macOS 13 or later, with the Xcode command line tools installed.
 
 ```sh
+brew install ffmpeg
+xcode-select --install
+git clone https://github.com/hexxt-git/screenshare-to-iptv.git
+cd screenshare-to-iptv
 bun install
-bun start          # 3 Mbps
-bun start 12       # 12 Mbps
-bun start --help
 ```
 
-The only quality setting is the total bitrate in Mbps. Resolution and frame rate are chosen to
-give the best picture at that bitrate. Pick a value comfortably below your upload speed.
+## Usage
 
-The tool prints playlist addresses:
+```sh
+bun start          # 3 Mbps
+bun start 8        # any bitrate from 0.5 to 50 Mbps
+```
 
-- `https://<machine>.<tailnet>.ts.net/playlist.m3u` from anywhere, through Funnel
-- `http://<lan-ip>:9137/playlist.m3u` from your home network, which avoids the Funnel relay
+On first run:
 
-Add a playlist address to the TV's IPTV app (TiviMate, IPTV Smarters, VLC and so on). Opening an
-address without `/playlist.m3u` plays the stream in a browser.
+- macOS asks for screen recording permission for your terminal. Allow it under System Settings >
+  Privacy & Security > Screen & System Audio Recording, then restart the terminal.
+- If Funnel is not enabled on your tailnet, the tool prints a link that enables it.
 
-Options: `--port <n>`, `--local` (no Funnel), `--test` (a test pattern instead of the screen).
+It then prints the playlist addresses:
 
-The stream has no password: anyone with an address can watch.
+| Address | Use it from |
+| --- | --- |
+| `https://<machine>.<tailnet>.ts.net/playlist.m3u` | anywhere |
+| `http://<local-ip>:9137/playlist.m3u` | your home network, with less delay |
+
+Add one to an IPTV app (TiviMate, IPTV Smarters, VLC and so on), or open the address without
+`/playlist.m3u` in a browser. Press Ctrl+C to stop streaming.
+
+The stream has no password, so anyone with the address can watch.
+
+### Options
+
+| Option | Does |
+| --- | --- |
+| `[Mbps]` | Total bitrate. Resolution and frame rate are picked for the best picture. Stay below your upload speed. |
+| `--port <n>` | Local port, default 9137 |
+| `--local` | Skip Tailscale Funnel |
+| `--test` | Stream a test pattern instead of the screen |
+
+## How it works
+
+A small ScreenCaptureKit helper captures the screen and system audio, with no virtual audio
+driver needed. ffmpeg encodes them once to H.264 and AAC. A Bun server then offers two channels:
+HLS, which plays almost everywhere, and a continuous MPEG-TS stream with lower delay.
 
 ## Development
 
 ```sh
 bun test
 bun run typecheck
+bun bench/quality.ts ladder   # VMAF scores for resolution and frame rate per bitrate
 ```

@@ -4,7 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import type { Broadcaster } from "./broadcaster.ts";
 
-const HEADERS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+const HLS_JS = Bun.resolveSync("hls.js/dist/hls.min.js", import.meta.dir);
+const HEADERS ={ "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
 
 const PAGE = `<!doctype html>
 <html lang="en">
@@ -15,7 +16,19 @@ const PAGE = `<!doctype html>
   html, body { margin: 0; height: 100%; background: #000; }
   video { width: 100%; height: 100%; object-fit: contain; }
 </style>
-<video src="/hls/live.m3u8" controls autoplay muted playsinline></video>
+<video controls autoplay muted playsinline></video>
+<script src="/hls.min.js"></script>
+<script>
+  const video = document.querySelector("video");
+  const source = "/hls/live.m3u8";
+  if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    video.src = source;
+  } else if (Hls.isSupported()) {
+    const hls = new Hls({ liveSyncDurationCount: 2 });
+    hls.loadSource(source);
+    hls.attachMedia(video);
+  }
+</script>
 </html>
 `;
 
@@ -86,6 +99,10 @@ export async function startServer(options: { port: number; hlsDir: string; broad
     if (request.method !== "GET" && request.method !== "HEAD") return reply(response, 405, "text/plain");
 
     if (path === "/") return reply(response, 200, "text/html; charset=utf-8", PAGE);
+    if (path === "/hls.min.js") {
+      response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=86400" });
+      return void createReadStream(HLS_JS).pipe(response);
+    }
     if (path === "/playlist.m3u" || path === "/playlist.m3u8")
       return reply(response, 200, "audio/x-mpegurl", playlist(originOf(request)));
     if (path === "/live.ts") return sendLiveStream(broadcaster, request, response);
