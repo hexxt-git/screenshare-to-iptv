@@ -64,8 +64,22 @@ function sendLiveStream(broadcaster: Broadcaster, request: IncomingMessage, resp
   request.on("close", unsubscribe);
 }
 
-export function startServer(options: { port: number; hlsDir: string; broadcaster: Broadcaster }) {
+/** True if something already accepts connections on the loopback port. */
+async function portTaken(port: number): Promise<boolean> {
+  try {
+    const socket = await Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } });
+    socket.end();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function startServer(options: { port: number; hlsDir: string; broadcaster: Broadcaster }) {
   const { port, hlsDir, broadcaster } = options;
+  // macOS lets another program hold 127.0.0.1 while this one holds 0.0.0.0,
+  // and Funnel would then forward to the other program.
+  if (await portTaken(port)) throw new Error(`Port ${port} is already in use. Pick another with --port.`);
 
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;

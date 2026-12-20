@@ -15,12 +15,13 @@ interface Rung {
   fps: number;
 }
 
+// From bench/quality.ts: on screen content a higher resolution scores better even at
+// low bitrates, while 60 fps only pays off once bits are plentiful.
 const LADDER: Rung[] = [
-  { minMbps: 16, height: 1440, fps: 60 },
-  { minMbps: 8, height: 1080, fps: 60 },
-  { minMbps: 3, height: 1080, fps: 30 },
-  { minMbps: 1.5, height: 720, fps: 30 },
-  { minMbps: 0, height: 540, fps: 30 },
+  { minMbps: 12, height: 1440, fps: 60 },
+  { minMbps: 6, height: 1440, fps: 30 },
+  { minMbps: 1.5, height: 1080, fps: 30 },
+  { minMbps: 0, height: 720, fps: 30 },
 ];
 
 // MPEG-TS packet headers, PES headers and tables.

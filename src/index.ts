@@ -13,9 +13,9 @@ const USAGE = `Stream this computer's screen and sound as an IPTV channel.
 
 Usage: bun start [Mbps] [options]
 
-  Mbps            Total bitrate, ${MIN_MBPS} to ${MAX_MBPS} (default 6). Resolution and
+  Mbps            Total bitrate, ${MIN_MBPS} to ${MAX_MBPS} (default 3). Resolution and
                   frame rate are picked to give the best picture for it.
-  --port <n>      Local port (default 8080)
+  --port <n>      Local port (default 9137)
   --local         Do not open the Tailscale Funnel
   --test          Stream a test pattern instead of the screen
   --help          Show this help
@@ -31,7 +31,7 @@ function readArgs() {
     return parseArgs({
       allowPositionals: true,
       options: {
-        port: { type: "string", default: "8080" },
+        port: { type: "string", default: "9137" },
         local: { type: "boolean", default: false },
         test: { type: "boolean", default: false },
         help: { type: "boolean", default: false },
@@ -48,7 +48,7 @@ if (values.help) {
   process.exit(0);
 }
 
-const mbps = Number(positionals[0] ?? 6);
+const mbps = Number(positionals[0] ?? 3);
 if (!(mbps >= MIN_MBPS && mbps <= MAX_MBPS)) fail(`Mbps must be a number from ${MIN_MBPS} to ${MAX_MBPS}.`);
 const port = Number(values.port);
 if (!Number.isInteger(port) || port < 1 || port > 65535) fail("Port must be a number from 1 to 65535.");

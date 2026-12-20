@@ -24,7 +24,7 @@ System Settings > Privacy & Security > Screen & System Audio Recording, then res
 
 ```sh
 bun install
-bun start          # 6 Mbps
+bun start          # 3 Mbps
 bun start 12       # 12 Mbps
 bun start --help
 ```
@@ -35,7 +35,7 @@ give the best picture at that bitrate. Pick a value comfortably below your uploa
 The tool prints playlist addresses:
 
 - `https://<machine>.<tailnet>.ts.net/playlist.m3u` from anywhere, through Funnel
-- `http://<lan-ip>:8080/playlist.m3u` from your home network, which avoids the Funnel relay
+- `http://<lan-ip>:9137/playlist.m3u` from your home network, which avoids the Funnel relay
 
 Add a playlist address to the TV's IPTV app (TiviMate, IPTV Smarters, VLC and so on). Opening an
 address without `/playlist.m3u` plays the stream in a browser.
