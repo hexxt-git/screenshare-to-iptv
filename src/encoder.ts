@@ -4,7 +4,7 @@ const SEGMENT_SECONDS = 1;
 
 /** What the channel shows. */
 export type Source =
-  | { kind: "screen"; helper: string }
+  | { kind: "screen"; helper: string; app?: string }
   | { kind: "file"; path: string; hasAudio: boolean }
   | { kind: "test" };
 

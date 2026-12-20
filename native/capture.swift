@@ -1,7 +1,9 @@
 // Captures the main display and system audio with ScreenCaptureKit.
 //
 //   capture size                                     prints "<width> <height>" in native pixels
-//   capture stream <w> <h> <fps> <video> <audio>     writes raw NV12 and f32le 48 kHz stereo to two FIFOs
+//   capture stream <w> <h> <fps> <video> <audio> [app]
+//                                                    writes raw NV12 and f32le 48 kHz stereo to two FIFOs;
+//                                                    with an app name, only that app's windows and sound
 //
 // Raw streams carry no timestamps, so both outputs are kept aligned to one host-clock
 // origin: video repeats the latest frame, audio pads missing samples with silence.
@@ -13,6 +15,7 @@ import ScreenCaptureKit
 let sampleRate = 48_000.0
 let userStoppedExitCode: Int32 = 10
 let permissionExitCode: Int32 = 11
+let appMissingExitCode: Int32 = 12
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -179,7 +182,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
-func mainDisplay() async -> (SCDisplay, SCContentFilter) {
+/// The main display, filtered down to one app's windows when `app` names one.
+func mainDisplay(app: String? = nil) async -> (SCDisplay, SCContentFilter) {
     guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
         fail(
             "Screen recording permission is missing. Allow your terminal in System Settings > "
@@ -190,7 +194,29 @@ func mainDisplay() async -> (SCDisplay, SCContentFilter) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first
         else { fail("No display found") }
-        return (display, SCContentFilter(display: display, excludingWindows: []))
+        guard let app else { return (display, SCContentFilter(display: display, excludingWindows: [])) }
+
+        let matches = content.applications.filter {
+            $0.applicationName.localizedCaseInsensitiveContains(app)
+                || $0.bundleIdentifier.localizedCaseInsensitiveContains(app)
+        }
+        if matches.isEmpty {
+            let running = Set(content.applications.map(\.applicationName).filter { !$0.isEmpty }).sorted()
+            fail("No running app matches \"\(app)\". Running: \(running.joined(separator: ", "))", code: appMissingExitCode)
+        }
+        // A display capture only sees the current Space, so follow the app's main window instead:
+        // a window capture keeps working on other Spaces and in full screen.
+        let ids = Set(matches.map(\.processID))
+        let windows = content.windows.filter {
+            guard let owner = $0.owningApplication else { return false }
+            return ids.contains(owner.processID) && $0.windowLayer == 0 && $0.frame.width >= 200 && $0.frame.height >= 200
+        }
+        let area = { (window: SCWindow) in window.frame.width * window.frame.height }
+        guard let window = windows.max(by: { ($0.isOnScreen ? 1 : 0, area($0)) < ($1.isOnScreen ? 1 : 0, area($1)) })
+        else { fail("\(matches[0].applicationName) has no open window.", code: appMissingExitCode) }
+        let name = window.owningApplication?.applicationName ?? app
+        FileHandle.standardError.write(Data("Capturing the \(name) window \"\(window.title ?? "")\"\n".utf8))
+        return (display, SCContentFilter(desktopIndependentWindow: window))
     } catch {
         fail("Cannot read displays: \(error.localizedDescription)")
     }
@@ -205,14 +231,14 @@ if arguments.count == 2, arguments[1] == "size" {
     exit(0)
 }
 
-guard arguments.count == 7, arguments[1] == "stream",
+guard arguments.count == 7 || arguments.count == 8, arguments[1] == "stream",
     let width = Int(arguments[2]), let height = Int(arguments[3]), let fps = Double(arguments[4])
-else { fail("Usage: capture size | capture stream <w> <h> <fps> <video> <audio>") }
+else { fail("Usage: capture size | capture stream <w> <h> <fps> <video> <audio> [app]") }
 
 let activity = ProcessInfo.processInfo.beginActivity(
     options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Streaming the screen")
 
-let (_, filter) = await mainDisplay()
+let (_, filter) = await mainDisplay(app: arguments.count == 8 ? arguments[7] : nil)
 let config = SCStreamConfiguration()
 config.width = width
 config.height = height
@@ -222,6 +248,8 @@ config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
 config.colorSpaceName = CGColorSpace.itur_709
 config.queueDepth = 6
 config.showsCursor = true
+config.scalesToFit = true
+config.preservesAspectRatio = true
 config.capturesAudio = true
 config.sampleRate = Int(sampleRate)
 config.channelCount = 2

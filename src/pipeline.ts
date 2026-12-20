@@ -9,7 +9,7 @@ import type { Settings } from "./settings.ts";
 const RESTART_DELAY_MS = 2000;
 const STATS_INTERVAL_MS = 60_000;
 // Exit codes of native/capture.swift that a restart cannot fix.
-const FATAL_CAPTURE_EXITS = new Set([10, 11]);
+const FATAL_CAPTURE_EXITS = new Set([10, 11, 12]);
 
 interface Options {
   settings: Settings;
@@ -62,7 +62,8 @@ export class Pipeline {
     let capture: Subprocess<"ignore", "ignore", "pipe"> | undefined;
     if (helper && fifos) {
       const { width, height, fps } = settings;
-      capture = Bun.spawn([helper, "stream", `${width}`, `${height}`, `${fps}`, fifos.video, fifos.audio], {
+      const app = source.kind === "screen" && source.app ? [source.app] : [];
+      capture = Bun.spawn([helper, "stream", `${width}`, `${height}`, `${fps}`, fifos.video, fifos.audio, ...app], {
         stdin: "ignore",
         stdout: "ignore",
         stderr: "pipe",

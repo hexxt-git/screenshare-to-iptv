@@ -49,6 +49,7 @@ The stream has no password, so anyone with the address can watch.
 | Option | Does |
 | --- | --- |
 | `[Mbps]` | Total bitrate. Resolution and frame rate are picked for the best picture. Stay below your upload speed. |
+| `--app <name>` | Show only one app's windows and sound, e.g. `--app chrome` |
 | `--video <file>` | Loop a video file instead of the screen |
 | `--username <u>`, `--password <p>` | Xtream Codes login, default `u` / `p` |
 | `--port <n>` | Local port, default 9137 |

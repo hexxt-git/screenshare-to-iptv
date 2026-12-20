@@ -17,6 +17,7 @@ Usage: bun start [Mbps] [options]
 
   Mbps            Total bitrate, ${MIN_MBPS} to ${MAX_MBPS} (default 3). Resolution and
                   frame rate are picked to give the best picture for it.
+  --app <name>    Show only one app's windows and sound, e.g. --app chrome
   --video <file>  Loop a video file instead of the screen
   --username <u>  Xtream Codes login (default "u")
   --password <p>  Xtream Codes password (default "p")
@@ -37,6 +38,7 @@ function readArgs() {
       allowPositionals: true,
       options: {
         video: { type: "string" },
+        app: { type: "string" },
         username: { type: "string", default: "u" },
         password: { type: "string", default: "p" },
         port: { type: "string", default: "9137" },
@@ -80,7 +82,7 @@ try {
     size = { width: 3840, height: 2160 };
   } else {
     const helper = buildCapture();
-    source = { kind: "screen", helper };
+    source = { kind: "screen", helper, app: values.app };
     size = displaySize(helper);
   }
   const settings = settingsFor(mbps, size);
@@ -93,7 +95,13 @@ try {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => pipeline.stop());
   process.on("exit", () => funnel?.close());
 
-  const showing = values.video ? `looping ${values.video}` : values.test ? "test pattern" : "screen";
+  const showing = values.video
+    ? `looping ${values.video}`
+    : values.test
+      ? "test pattern"
+      : values.app
+        ? `${values.app} only`
+        : "screen";
   console.log(`\n${showing}, ${mbps} Mbps: ${settings.width}x${settings.height}, ${settings.fps} fps\n`);
   console.log(`Local     http://localhost:${port}/playlist.m3u`);
   if (lanAddress) console.log(`Network   http://${lanAddress}:${port}/playlist.m3u`);
